@@ -17,6 +17,7 @@ INSTALLS = re.compile(
     r"\b(?:pip[\d.]*|uv\s+pip|pipx|conda|poetry|npm|yarn|pnpm|apt(?:-get)?|gem|cargo)\s+"
     r"(?:\S+\s+)*?(?:install|add|i|ci)\b")
 DOWNLOADS = re.compile(r"(?<![\w.-])(?:curl|wget)(?![\w-])")
+WEB_ADDRESS = re.compile(r"\bhttps?://\w[\w.-]*(?::\d+)?(?:/[^\s=:,;|&<>()]*)?")
 RM = re.compile(r"(?<![\w-])rm\s+((?:-{1,2}[\w-]+\s+)+)")
 SENSITIVE = {"execute", "write_file", "edit_file", "delete", "delete_file"}
 
@@ -52,6 +53,8 @@ def command_problem(command: str) -> str:
     except ValueError:
         return "It can't be read safely because its quotes don't match"
     for word in words:
+        # The //host/page in a web address is not a path on this machine. One with .. in it still counts.
+        word = WEB_ADDRESS.sub(lambda m: m.group() if ".." in m.group() else "", word)
         for part in re.split(r"[=:,;|&<>()\s]+", word):
             if part.startswith(("~", "$HOME", "${HOME")):
                 return f"It uses a path outside /sandbox: {part}"
@@ -78,9 +81,11 @@ def write_problem(path: str, protected: set[str] = frozenset()) -> str:
     return ""
 
 
-def ask(kind: str, title: str, detail: str) -> tuple[bool, str]:
-    """Stops the run until a person answers. Returns approved and their note."""
-    answer = interrupt({"kind": kind, "title": title, "detail": detail})
+def ask(kind: str, title: str, plain: str, detail: str) -> tuple[bool, str]:
+    """Stops the run until a person answers. Returns approved and their note.
+
+    `plain` comes first and says what yes and no lead to, for someone who doesn't read code."""
+    answer = interrupt({"kind": kind, "title": title, "detail": f"{plain}\n\n{detail}"})
     return answer.get("decision") == "approve", answer.get("note", "")
 
 
@@ -105,11 +110,15 @@ class Guardrails(AgentMiddleware):
             why = command_problem(command)
             if why:
                 approved, note = ask("blocked_command", f"{self.agent} wants to run a blocked command",
-                                     f"{command}\n\nWhy it was blocked: {why}")
+                                     f"{why}. If you approve, it runs once in the locked-down container, which "
+                                     "has no network and only a copy of your code. If you reject, the agent "
+                                     "looks for another way.", f"The command:\n{command}")
                 if not approved:
                     return self._refuse(request, command, why, f"A person said no. {note}".strip())
             elif re.search(r"\bgit\b.*\bpush\b", command):
-                approved, note = ask("git_push", f"{self.agent} wants to push to a remote", command)
+                approved, note = ask("git_push", f"{self.agent} wants to push to a remote",
+                                     "Pushing sends commits out of the container. It has no network, so this "
+                                     "should fail even if you approve.", f"The command:\n{command}")
                 if not approved:
                     return self._refuse(request, command, "A person said no to git push", note)
             return handler(request)
