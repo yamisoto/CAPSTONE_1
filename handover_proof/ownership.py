@@ -166,9 +166,13 @@ class OwnershipMap:
                 owner, why = UNKNOWN, "Not on the client's domain or the approved list"
             self._add("host", host, owner, why, where)
         for match in EMAIL.finditer(text):
-            address, domain = match.group(0).lower(), match.group(1).lower()
-            if address in m.builder_emails or is_under(domain, m.builder_domains):
+            address = match.group(0).lower()
+            owner = m.owner_of(address)
+            if owner == BUILDER:
                 self._add("email", address, BUILDER, "The builder's address", where)
+            elif owner == UNKNOWN:
+                self._add("email", address, UNKNOWN,
+                          "On neither the client's nor the builder's list", where)
         for source, key in ENV.findall(text):
             if key in m.env:
                 self._add("env", f"${source}.{key}", DECLARED, "Listed in the handover", where)

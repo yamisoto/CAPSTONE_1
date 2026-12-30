@@ -82,3 +82,11 @@ def answering(value):
 def test_webhook_answer_is_checked(proof, value, verdict):
     report = proof(answering(value), expect_requests=[], expect_response={"status": 200, "body_contains": "Hello Dana"})
     assert report.client_run.status == "success" and report.verdict == verdict, report.client_run
+
+
+def test_setting_that_was_handed_over_works(proof):
+    flow = edit(lead_intake(), "Save to CRM", jsonBody="={{ JSON.stringify({ name: 'Dana', key: $env.CRM_KEY }) }}")
+    report = proof(flow, env={"CRM_KEY": "client-key"}, expect_requests=[
+        {"host": "crm.acme.example", "body_contains": "client-key"}])
+    assert report.verdict == PASS, report.client_run
+    assert any("N8N_BLOCK_ENV_ACCESS_IN_NODE" in line for line in report.not_tested)

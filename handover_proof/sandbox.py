@@ -102,7 +102,9 @@ def run(workflows: list[dict], credentials: list[dict], hosts: list[str], denied
             _docker("run", "-d", "--name", mock, "--network", net, *aliases, *harden,
                     "--sysctl", "net.ipv4.ip_unprivileged_port_start=0", "--memory", "256m",
                     "-v", f"{folder}:/mock:ro", "--entrypoint", "node", IMAGE, "/mock/mock.js")
-            settings = [x for k, v in {**(env or {}), **N8N_ENV}.items() for x in ("-e", f"{k}={v}")]
+            # n8n 2 hides settings from workflows unless told otherwise.
+            shown = {**env, "N8N_BLOCK_ENV_ACCESS_IN_NODE": "false"} if env else {}
+            settings = [x for k, v in {**shown, **N8N_ENV}.items() for x in ("-e", f"{k}={v}")]
             _docker("run", "-d", "--name", n8n, "--network", net, *harden, "--memory", "2g",
                     *settings, "-v", f"{folder}/cert.pem:/mock/cert.pem:ro",
                     "-v", f"{folder}/result.js:/mock/result.js:ro",

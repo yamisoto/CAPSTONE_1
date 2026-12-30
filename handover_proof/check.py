@@ -98,4 +98,7 @@ def check(workflows: list[dict], secrets: dict[str, dict], manifest: Manifest,
         not_tested.append("The error workflow was checked for ownership but not triggered")
     else:
         not_tested.append("There is no error workflow, so nobody is alerted when a run fails")
+    if any(d.kind == "env" and d.owner == DECLARED for d in deps):
+        not_tested.append("The workflow reads settings, and n8n 2 blocks that by default. "
+                          "The client's n8n needs N8N_BLOCK_ENV_ACCESS_IN_NODE=false")
     return Report(verdict, deps, client_run, builder_run, not_tested)

@@ -26,6 +26,8 @@ Needs Python 3.11+ and Docker.
       "expect_requests": [{"host": "slack.com", "path": "chat.postMessage", "body_contains": "Dana"}]
     }
 
+An email address on neither side's list comes back as unknown. Add the client's own to `client_emails`.
+
 For a workflow that answers its webhook, add `"expect_response": {"status": 200, "body_contains": "ready"}`.
 
 `secrets.json` holds the client's logins, keyed by the credential id in the export. Never commit it.
@@ -37,6 +39,27 @@ For a workflow that answers its webhook, add `"expect_response": {"status": 200,
 - Anything that can't be checked is "unknown", and an unknown never passes.
 - A run that finishes without doing its job fails.
 - Logins are sent to Slack or Google only to ask who owns them, and to the sandbox. They are not written to the report.
+
+## How well it works
+
+12 handovers in real n8n, 4 clean and 8 with something of the builder's left in. All 4 clean ones pass, and none of the 8 do.
+
+| Left in the workflow | Verdict | What the report names |
+|---|---|---|
+| Builder's Slack login | FAIL | the login |
+| Builder's Google Sheet | FAIL | the sheet |
+| Builder's server, with the failure hidden | FAIL | the server |
+| Failure alerts that go to the builder's channel | FAIL | the channel |
+| Linked workflow not handed over | FAIL | the workflow |
+| Setting left on the builder's n8n | FAIL | the setting |
+| Builder's address, put together while running | FAIL | the step's address, as unknown |
+| Builder's private email in an alert | INCOMPLETE | the email, as unknown |
+
+The first pass caught 7 of the 8. It missed the private email, so any address on neither list is now flagged. The project's own author wrote these cases, and Slack, Google and the client's servers are stand-ins, so this shows which mistakes it catches, not how often it is right on real client work.
+
+Running a workflow with the builder's access is the usual check before a handover. The Slack login, sheet, hidden server, alert channel and private email cases all finish without an error that way.
+
+The cases are in `tests/test_evaluation.py`.
 
 ## Agents that fix it
 
@@ -51,10 +74,22 @@ _Recorded from a test with a scripted model._
 
 It looks for open, unassigned issues labelled `ai-assignable` every 5 minutes and takes each one to a pull request.
 
-    orchestrator ── repo-explorer    finds the files that matter
-        │────────── coder            makes the change in a locked-down container
-        │             └─ test-agent  adds a test and asks for the verdict
-        └────────── pr-agent         branch, commit, pull request
+```mermaid
+flowchart TD
+    issue[GitHub issue labelled ai-assignable] --> orch[orchestrator]
+    task[Task typed by you] --> orch
+    orch --> explorer[repo-explorer<br>finds the files that matter]
+    orch --> coder[coder<br>makes the change]
+    coder --> tester[test-agent<br>adds a test, asks for the verdict]
+    coder <--> box[(Locked-down container<br>no network)]
+    tester --> judge{Verdict, in code<br>tests + handover check}
+    judge -- fail, 3 retries at most --> coder
+    judge -- pass --> pr[pr-agent<br>branch, commit]
+    pr --> you{You approve}
+    you --> gh[Pull request]
+    memory[(Memory<br>task, sessions, lessons)] <--> orch
+    skills[[Skills]] --> orch
+```
 
 Built on DeepAgents. Any model that LangChain supports can be set in `agents.toml`. The default is Claude Opus 5.6, which needs 30-day data retention on your Anthropic account.
 
@@ -67,6 +102,25 @@ What the model can't get around, because code decides it:
 - **Approvals.** You are asked before a pull request to `main` or `master`, a commit of more than 5 files, `git push`, and another try after 2 failed test runs. There are 3 retries at most.
 - **Spending.** 200 model calls per task at most (`max_model_calls`).
 
+**A real one.** The first run on a live model (Claude Opus 5.6, 30 December 2026) took this issue in a private test repo: "first_name in leads.py raises IndexError when the name is empty. It should return an empty string." It got there with no failed test runs, asked for approval and opened this pull request, shortened here:
+
+> **[CodePilot] Crash when a lead has no name**
+>
+> `first_name` in `leads.py` indexed `[0]` on the result of `split()`, which is an empty list when the name is empty or only whitespace, so it raised IndexError. It now returns the first part if there is one and "" otherwise.
+>
+> Tests: added one test for an empty name and one for a whitespace-only name. The full suite now passes (3 passed).
+>
+> Not handled: a None or missing name.
+>
+> Labels: `codepilot-generated`, `needs-review`
+
+```diff
+ def first_name(lead):
+-    return lead["name"].split()[0]
++    parts = lead["name"].split()
++    return parts[0] if parts else ""
+```
+
 **Context.** Agents get a repo map of 4,000 tokens at most, cached and refreshed from `git diff`. They hand each other file paths, never file contents, and find files by keyword or by meaning (ChromaDB, running on your machine).
 
 **Skills.** Bug fix, new feature, dependency update, documentation and handover repair. The task type decides which one loads.
@@ -77,8 +131,7 @@ Choices that differ from the usual setup: GitHub is called directly over REST, b
 
 ## Limits
 
-- The agents have been tested with a scripted model and a pretend GitHub. They have not solved a task with a live model yet.
-
+- The agents have solved one small issue with a live model. They have not repaired a handover with one yet.
 - Verified login types: Slack (token or sign-in) and Google Sheets (service account or sign-in). Others come back as unknown.
 - The ownership questions have been tested against a stand-in for Slack and Google, not the real services yet.
 - Schedules, error workflows and real delivery are not exercised.
