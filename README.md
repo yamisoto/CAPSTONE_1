@@ -38,10 +38,11 @@ Needs Python 3.11+ and Docker.
 
 ## Limits
 
-- Verified login types: Slack tokens and Google service accounts. Google sign-in (OAuth) logins come back as unknown.
+- Verified login types: Slack (token or sign-in) and Google Sheets (service account or sign-in). Others come back as unknown.
 - The ownership questions have been tested against a stand-in for Slack and Google, not the real services yet.
 - Schedules, error workflows and real delivery are not exercised.
-- Being able to open a Google Sheet doesn't prove the client owns the file.
+- When Google won't name a sheet's owner, the report only says the client can open it.
+- A Google sign-in depends on the Google Cloud project behind it. List the client's project numbers in `client_google_project_numbers`, or it stays unknown.
 
 ## Tests
 

@@ -14,6 +14,11 @@ from handover_proof.probes import Endpoints
 SLACK = {"client-slack-token": ("acme", "TACME"), "builder-slack-token": ("buildco", "TBUILD")}
 CHANNELS = {"client-slack-token": {"C0ACME"}, "builder-slack-token": {"C0BUILD"}}
 SHEETS = {"acme-prod": {"sheet-acme"}, "buildco-dev": {"sheet-builder", "sheet-acme"}}
+OWNERS = {"sheet-acme": "ops@acme.example", "sheet-builder": "sam@buildco.example",
+          "sheet-shared": "sam@buildco.example"}
+SIGNED_IN = {"client-refresh": "ops@acme.example", "builder-refresh": "sam@buildco.example",
+             "gmail-refresh": "someone@gmail.example"}
+OPENS = {"client-refresh": {"sheet-acme", "sheet-shared", "sheet-drive"}}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -29,6 +34,9 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get("content-length", 0))).decode()
         form = dict(urllib.parse.parse_qsl(raw))
         token = self.headers.get("authorization", "").removeprefix("Bearer ")
+        if self.path == "/token" and form["grant_type"] == "refresh_token":
+            known = form["refresh_token"] in SIGNED_IN
+            return self._send(200 if known else 400, {"access_token": form["refresh_token"]} if known else {})
         if self.path == "/token":
             part = form["assertion"].split(".")[1]
             issuer = json.loads(base64.urlsafe_b64decode(part + "=="))["iss"]
@@ -43,9 +51,16 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, {"ok": True} if found else {"ok": False, "error": "channel_not_found"})
 
     def do_GET(self):
-        sheet = self.path.split("/")[2].split("?")[0]
         token = self.headers.get("authorization", "").removeprefix("Bearer ")
-        self._send(200 if sheet in SHEETS.get(token, ()) else 403, {})
+        if self.path.startswith("/drive/about"):
+            return self._send(200, {"user": {"emailAddress": SIGNED_IN[token]}})
+        if self.path.startswith("/drive/files/"):
+            sheet = self.path.split("/")[3].split("?")[0]
+            if sheet not in OPENS.get(token, ()):
+                return self._send(404, {})
+            return self._send(200, {"owners": [{"emailAddress": OWNERS[sheet]}]} if sheet in OWNERS else {})
+        sheet = self.path.split("/")[2].split("?")[0]
+        self._send(200 if sheet in SHEETS.get(token, OPENS.get(token, ())) else 403, {})
 
 
 @pytest.fixture(scope="session")
@@ -53,7 +68,7 @@ def endpoints():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
-    yield Endpoints(f"{base}/slack", f"{base}/token", f"{base}/sheets")
+    yield Endpoints(f"{base}/slack", f"{base}/token", f"{base}/sheets", f"{base}/drive")
     server.shutdown()
 
 
@@ -72,3 +87,10 @@ def logins():
 
     return {"client": {"slack1": slack("client"), "goog1": google("acme-prod")},
             "builder": {"slack1": slack("builder"), "goog1": google("buildco-dev")}}
+
+
+def google_sign_in(who, project_number="111"):
+    return {"name": "Google", "type": "googleSheetsOAuth2Api", "data": {
+        "clientId": f"{project_number}-abc.apps.googleusercontent.com", "clientSecret": "s",
+        "oauthTokenData": {"access_token": "old", "refresh_token": f"{who}-refresh",
+                           "token_type": "Bearer", "expires_in": 3599}}}

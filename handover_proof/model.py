@@ -15,7 +15,9 @@ class Manifest:
     """What the client owns, and what a correct run looks like."""
     client_domains: list[str] = field(default_factory=list)
     client_slack_teams: list[str] = field(default_factory=list)
+    client_emails: list[str] = field(default_factory=list)
     client_google_projects: list[str] = field(default_factory=list)
+    client_google_project_numbers: list[str] = field(default_factory=list)
     builder_domains: list[str] = field(default_factory=list)
     builder_emails: list[str] = field(default_factory=list)
     third_party_hosts: list[str] = field(default_factory=list)
@@ -32,10 +34,23 @@ class Manifest:
             raise ValueError(f"Unknown manifest keys: {', '.join(sorted(unknown))}")
         return cls(**raw)
 
+    def owner_of(self, email: str) -> str:
+        email = email.lower()
+        domain = email.partition("@")[2]
+        if email in self.client_emails or is_under(domain, self.client_domains):
+            return CLIENT
+        if email in self.builder_emails or is_under(domain, self.builder_domains):
+            return BUILDER
+        return UNKNOWN
+
+
+def is_under(host: str, domains: list[str]) -> bool:
+    return any(host == d or host.endswith("." + d) for d in domains)
+
 
 @dataclass
 class Dependency:
-    kind: str       # login, host, sheet, slack_channel, workflow, env, email, secret, node
+    kind: str       # login, google_app, host, sheet, slack_channel, workflow, env, email, secret, node
     name: str
     owner: str
     evidence: str

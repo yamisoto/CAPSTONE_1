@@ -1,6 +1,7 @@
 """Ownership map only. No Docker needed."""
 import pytest
-from scenarios import MANIFEST, alert_flow, edit, lead_intake, scheduled
+from conftest import google_sign_in
+from scenarios import MANIFEST, alert_flow, edit, lead_intake, scheduled, with_google_sign_in
 
 from handover_proof.check import FAIL, INCOMPLETE, check
 from handover_proof.model import BUILDER, CLIENT, DECLARED, MISSING, UNKNOWN, Manifest
@@ -105,3 +106,40 @@ def test_report_never_leaks_logins(mapped, logins):
 def test_manifest_typos_are_rejected():
     with pytest.raises(ValueError):
         Manifest.from_dict({"client_domain": ["acme.example"]})
+
+
+@pytest.mark.parametrize("who,owner", [("client", CLIENT), ("builder", BUILDER),
+                                       ("gmail", UNKNOWN), ("revoked", MISSING)])
+def test_google_sign_in(mapped, logins, who, owner):
+    secrets = {**logins["client"], "goog1": google_sign_in(who)}
+    report = mapped(with_google_sign_in(lead_intake()), secrets, client_google_project_numbers=["111"])
+    assert owners(report, "login")["Google"] == owner
+
+
+def test_client_gmail_can_be_listed(mapped, logins):
+    secrets = {**logins["client"], "goog1": google_sign_in("gmail")}
+    report = mapped(with_google_sign_in(lead_intake()), secrets, client_emails=["someone@gmail.example"])
+    assert owners(report, "login")["Google"] == CLIENT
+
+
+@pytest.mark.parametrize("sheet,owner", [("sheet-acme", CLIENT), ("sheet-shared", BUILDER),
+                                         ("sheet-drive", CLIENT), ("sheet-gone", BUILDER)])
+def test_who_owns_the_sheet(mapped, logins, sheet, owner):
+    secrets = {**logins["client"], "goog1": google_sign_in("client")}
+    report = mapped(with_google_sign_in(lead_intake(), sheet), secrets)
+    assert owners(report, "sheet") == {sheet: owner}
+
+
+def test_client_account_on_an_unlisted_google_app(mapped, logins):
+    secrets = {**logins["client"], "goog1": google_sign_in("client", "999")}
+    report = mapped(with_google_sign_in(lead_intake()), secrets, client_google_project_numbers=["111"])
+    assert owners(report, "login")["Google"] == CLIENT
+    assert owners(report, "google_app") == {"Google app behind Google": UNKNOWN}
+
+
+def test_slack_sign_in(mapped, logins):
+    flow = lead_intake()
+    flow["nodes"][3]["credentials"] = {"slackOAuth2Api": {"id": "slack1", "name": "Slack"}}
+    login = {"name": "Slack", "type": "slackOAuth2Api",
+             "data": {"oauthTokenData": {"access_token": "builder-slack-token"}}}
+    assert owners(mapped(flow, {**logins["client"], "slack1": login}), "login")["Slack"] == BUILDER
