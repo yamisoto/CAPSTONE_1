@@ -59,7 +59,7 @@ def check(workflows: list[dict], secrets: dict[str, dict], manifest: Manifest,
         client_run = execute({r: c for r, c in secrets.items() if r in usable},
                              reachable({CLIENT, DECLARED}),
                              [d.name for d in deps if d.kind in ("sheet", "slack_channel")
-                              and d.owner == BUILDER])
+                              and d.owner not in (CLIENT, DECLARED)])
         if builder_secrets is not None:
             builder_run = execute({**secrets, **builder_secrets},
                                   reachable({CLIENT, DECLARED, BUILDER, UNKNOWN}), [])

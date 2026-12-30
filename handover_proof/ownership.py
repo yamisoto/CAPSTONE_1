@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from .model import BUILDER, CLIENT, DECLARED, MISSING, UNKNOWN, Dependency, Manifest
+from .model import BUILDER, CLIENT, DECLARED, MISSING, UNKNOWN, Dependency, Manifest, is_under
 from .probes import Prober
 
 P = "n8n-nodes-base."
@@ -40,10 +40,6 @@ def _locator(value) -> str:
     value = str(value or "")
     match = re.search(r"/spreadsheets/d/([\w-]+)", value)
     return match.group(1) if match else value
-
-
-def _under(host: str, domains: list[str]) -> bool:
-    return any(host == d or host.endswith("." + d) for d in domains)
 
 
 class OwnershipMap:
@@ -114,6 +110,12 @@ class OwnershipMap:
             owner, evidence = self.prober.login(cred_type, self.secrets[ref]["data"])
             if owner == UNKNOWN and name in self.manifest.declared_credentials:
                 owner, evidence = DECLARED, "The client says it is theirs. Not verified"
+            app = self.prober.google_app(cred_type, self.secrets[ref]["data"])
+            if app:
+                app_owner, why = app
+                if app_owner == UNKNOWN and name in self.manifest.declared_credentials:
+                    app_owner, why = DECLARED, "The client says it is theirs. Not verified"
+                self._add("google_app", f"Google app behind {name}", app_owner, why, where)
         return self._add("login", name, owner, evidence, where, ref)
 
     def _resource(self, kind, ref, logins, probe, where):
@@ -132,18 +134,18 @@ class OwnershipMap:
             host = raw.rpartition("@")[2].partition(":")[0].lower()
             if "{" in host:
                 owner, why = UNKNOWN, "The address is built while running, so it can't be checked"
-            elif _under(host, m.builder_domains):
+            elif is_under(host, m.builder_domains):
                 owner, why = BUILDER, "On the builder's domain"
-            elif _under(host, m.client_domains):
+            elif is_under(host, m.client_domains):
                 owner, why = CLIENT, "On the client's domain"
-            elif _under(host, m.third_party_hosts):
+            elif is_under(host, m.third_party_hosts):
                 owner, why = DECLARED, "Listed as an approved outside service"
             else:
                 owner, why = UNKNOWN, "Not on the client's domain or the approved list"
             self._add("host", host, owner, why, where)
         for match in EMAIL.finditer(text):
             address, domain = match.group(0).lower(), match.group(1).lower()
-            if address in m.builder_emails or _under(domain, m.builder_domains):
+            if address in m.builder_emails or is_under(domain, m.builder_domains):
                 self._add("email", address, BUILDER, "The builder's address", where)
         for source, key in ENV.findall(text):
             if key in m.env:

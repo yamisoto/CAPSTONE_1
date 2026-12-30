@@ -12,7 +12,7 @@ HEADLINE = {
 GROUPS = [(BUILDER, "Still tied to the builder"), (MISSING, "Not handed over"),
           (UNKNOWN, "Could not be checked"), (DECLARED, "Taken on the client's word"),
           (CLIENT, "Belongs to the client or within their reach")]
-KINDS = {"login": "Login", "host": "Web address", "sheet": "Google Sheet",
+KINDS = {"login": "Login", "google_app": "Google app", "host": "Web address", "sheet": "Google Sheet",
          "slack_channel": "Slack channel", "workflow": "Linked workflow", "env": "Setting",
          "email": "Email address", "secret": "Pasted key", "node": "Node type"}
 

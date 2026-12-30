@@ -68,3 +68,11 @@ def alert_flow(channel="C0ACME", text="Lead intake failed"):
                           "text": text, "otherOptions": {}},
                           {"slackApi": {"id": "slack1", "name": "Slack"}})],
             "connections": chain("On failure", "Alert")}
+
+
+def with_google_sign_in(flow, sheet="sheet-acme"):
+    flow = edit(flow, "Read owners", authentication="oAuth2",
+                documentId={"__rl": True, "mode": "id", "value": sheet})
+    next(n for n in flow["nodes"] if n["name"] == "Read owners")["credentials"] = {
+        "googleSheetsOAuth2Api": {"id": "goog1", "name": "Google"}}
+    return flow

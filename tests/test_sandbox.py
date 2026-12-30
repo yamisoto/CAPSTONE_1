@@ -2,7 +2,8 @@
 import shutil
 
 import pytest
-from scenarios import MANIFEST, edit, lead_intake, scheduled
+from conftest import google_sign_in
+from scenarios import MANIFEST, edit, lead_intake, scheduled, with_google_sign_in
 
 from handover_proof.check import FAIL, PASS, check
 from handover_proof.model import Manifest
@@ -58,3 +59,9 @@ def test_green_run_that_did_nothing_fails(proof):
     report = proof(flow)
     assert report.client_run.status == "success"
     assert report.client_run.unmet and report.verdict == FAIL
+
+
+def test_google_sign_in_runs_and_passes(proof, logins):
+    client = {**logins["client"], "goog1": google_sign_in("client")}
+    report = proof(with_google_sign_in(lead_intake()), client, client_google_project_numbers=["111"])
+    assert report.verdict == PASS, report
