@@ -123,6 +123,7 @@ def _execute(n8n, mock, main, trigger, workflows, credentials, sample_input) -> 
         _docker("exec", "-i", n8n, "sh", "-c",
                 "umask 077; cat > /tmp/c.json; n8n import:credentials --input=/tmp/c.json; "
                 "code=$?; rm -f /tmp/c.json; exit $code", stdin=json.dumps(credentials))
+    response = None
     if trigger["type"] == P + "webhook":
         refused = ""
         for workflow in reversed(clean):  # linked workflows first, the main one last
@@ -132,10 +133,10 @@ def _execute(n8n, mock, main, trigger, workflows, credentials, sample_input) -> 
         if refused:
             supplied = {c["id"] for c in credentials}
             node = next((n["name"] for n in main["nodes"] for c in n.get("credentials", {}).values()
-                         if c.get("id") not in supplied), "")
+                         if not isinstance(c, dict) or c.get("id") not in supplied), "")
             return RunResult("error", node, f"n8n refused to turn it on. {refused}")
         _docker("exec", "-d", n8n, "n8n", "start")
-        _post_webhook(n8n, mock, trigger, sample_input or {})
+        response = _post_webhook(n8n, mock, trigger, sample_input or {})
     else:
         _docker("exec", n8n, "n8n", "execute", f"--id={main['id']}", check=False, timeout=180)
 
@@ -147,12 +148,12 @@ def _execute(n8n, mock, main, trigger, workflows, credentials, sample_input) -> 
             log = _docker("exec", mock, "node", "-e",
                           "fetch('http://mock/__log').then(r=>r.text()).then(console.log)")
             return RunResult("success" if result["status"] == "success" else "error",
-                             result["node"], result["error"], json.loads(log))
+                             result["node"], result["error"], json.loads(log), response)
         time.sleep(1)
     raise SandboxError("The workflow never finished. It may not have started.")
 
 
-def _post_webhook(n8n, mock, trigger, payload):
+def _post_webhook(n8n, mock, trigger, payload) -> dict:
     params = trigger["parameters"]
     method = params.get("httpMethod", "GET")
     url = f"http://{n8n}:5678/webhook/{params['path']}"
@@ -164,10 +165,13 @@ const [url, method, body] = process.argv.slice(1);
       const r = await fetch(url, method === 'GET' ? {} :
         { method, body, headers: { 'content-type': 'application/json' } });
       const text = await r.text();
-      if (r.status !== 404 && r.status !== 503 && !text.includes('starting up')) return;
+      if (r.status !== 404 && r.status !== 503 && !text.includes('starting up')) {
+        console.log(JSON.stringify({ status: r.status, body: text.slice(0, 20000) })); return;
+      }
     } catch {}
     await new Promise(r => setTimeout(r, 1000));
   }
   console.error('n8n did not accept the webhook'); process.exit(1);
 })()"""
-    _docker("exec", mock, "node", "-e", script, url, method, json.dumps(payload), timeout=150)
+    out = _docker("exec", mock, "node", "-e", script, url, method, json.dumps(payload), timeout=150)
+    return json.loads(out)

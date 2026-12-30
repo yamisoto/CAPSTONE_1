@@ -25,6 +25,7 @@ class Manifest:
     env: dict[str, str] = field(default_factory=dict)
     sample_input: dict | None = None
     expect_requests: list[dict] = field(default_factory=list)
+    expect_response: dict = field(default_factory=dict)  # status, body_contains
     mock_responses: list[dict] = field(default_factory=list)
 
     @classmethod
@@ -64,6 +65,7 @@ class RunResult:
     failed_node: str = ""
     error: str = ""
     requests: list[dict] = field(default_factory=list)
+    response: dict | None = None      # what the webhook caller got back
     unmet: list[str] = field(default_factory=list)
 
     @property
