@@ -235,3 +235,10 @@ def test_agents_cannot_rewrite_who_owns_what(handover_world):
     assert "only a person may change it" in handover_world.heard("coder")
     assert "builder: host relay.buildco.example" in handover_world.heard("tester")
     assert task.state == "FAILED" and not handover_world.hub.pulls
+
+
+def test_a_second_look_by_the_coder_does_not_fail_the_task(world):
+    """The files are the ones that passed, so there is nothing to test again."""
+    task = world.run(orchestrator=[*LEAD[:4], start("coder", "Check it once more"), start("pr-agent"), "All done."],
+                     coder=[FIX, start("test-agent"), "Fixed.", "Nothing to change."])
+    assert world.hub.pulls and task.state == "DONE", task.reason

@@ -289,6 +289,9 @@ class Team:
                 return f"Already open: {task.pr_url}"
             if not task.commit:
                 return "Call commit_changes first."
+            if task.state == IMPLEMENTING:
+                # The coder was started again and changed nothing, so the earlier pass still stands.
+                self._move(TESTING)
             base = self.github.default_branch
             if base in ("main", "master"):
                 approved, note = ask("open_pr", f"Open a pull request to {base}? ({len(task.changed)} files)",
