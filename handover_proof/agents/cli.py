@@ -30,6 +30,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="handover-agents")
     parser.add_argument("--config", default="agents.toml")
     todo = parser.add_subparsers(dest="todo", required=True)
+    todo.add_parser("ui", help="watch for issues in a full-screen terminal")
     todo.add_parser("watch", help="keep looking for issues and work on them")
     one = todo.add_parser("issue", help="work on one open issue")
     one.add_argument("number", type=int)
@@ -37,6 +38,10 @@ def main(argv=None) -> int:
     typed.add_argument("text")
     args = parser.parse_args(argv)
 
+    if args.todo == "ui":
+        from .tui import CodePilot
+        CodePilot(AgentConfig.load(args.config)).run()
+        return 0
     from .session import Session
     session = Session(AgentConfig.load(args.config), approve, show)
     try:

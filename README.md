@@ -43,9 +43,13 @@ For a workflow that answers its webhook, add `"expect_response": {"status": 200,
     pip install -e '.[agents]'
     cp agents.example.toml agents.toml      # then set your repo
     export ANTHROPIC_API_KEY=... GITHUB_TOKEN=...
-    handover-agents watch                   # or: issue 42, or: task "Point the alerts at the client's channel"
+    handover-agents ui                      # or, without the full screen: watch, issue 42, task "Fix the alerts"
 
-`watch` looks for open, unassigned issues labelled `ai-assignable` every 5 minutes and takes each one to a pull request.
+![The four panels: issues, active task, logs and approvals](docs/screen.png)
+
+_Recorded from a test with a scripted model._
+
+It looks for open, unassigned issues labelled `ai-assignable` every 5 minutes and takes each one to a pull request.
 
     orchestrator ── repo-explorer    finds the files that matter
         │────────── coder            makes the change in a locked-down container
@@ -74,7 +78,6 @@ Choices that differ from the usual setup: GitHub is called directly over REST, b
 ## Limits
 
 - The agents have been tested with a scripted model and a pretend GitHub. They have not solved a task with a live model yet.
-- There is no full-screen terminal interface yet. Approvals are asked for in the terminal.
 
 - Verified login types: Slack (token or sign-in) and Google Sheets (service account or sign-in). Others come back as unknown.
 - The ownership questions have been tested against a stand-in for Slack and Google, not the real services yet.

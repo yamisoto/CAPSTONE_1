@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import queue
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -11,7 +12,7 @@ from langgraph.types import Command
 
 from .config import AgentConfig, build_model
 from .github import GitHub
-from .memory import DONE, FAILED, PR_OPENED, Episodes, Issue, Lessons, TaskMemory
+from .memory import DONE, FAILED, PR_OPENED, SKIPPED, Episodes, Issue, Lessons, TaskMemory
 from .repomap import CodeIndex, RepoMap
 from .team import TaskStopped, Team
 from .workspace import Workspace, git, repo_files
@@ -36,7 +37,9 @@ class Session:
         self.episodes = Episodes(config.state / "sessions.sqlite", config.repo_key)
         self.active: TaskMemory | None = None
         self.seen: set[int] = self.episodes.recently_failed()   # not retried this session
-        self._stop = threading.Event()
+        self._stop, self._wake = threading.Event(), threading.Event()
+        self._typed: queue.Queue[Issue] = queue.Queue()
+        self._cancel = ""
 
     # Finding work
 
@@ -47,6 +50,8 @@ class Session:
         active = self.active.issue.number if self.active else None
         found = [i for i in self.github.open_issues(label)
                  if i.number not in self.seen and i.number not in waiting and i.number != active]
+        for issue in found:
+            self.emit("issue", str(issue.number), issue.title)
         self.emit("poll", "orchestrator", f"{len(found)} issues to work on")
         return found
 
@@ -61,17 +66,37 @@ class Session:
 
     def watch(self):
         while not self._stop.is_set():
+            self._wake.clear()
             try:
+                self._run_typed()
                 for issue in self.poll():
                     if self._stop.is_set():
                         break
                     self.run(issue)
+                    self._run_typed()
             except Exception as exc:   # GitHub being down shouldn't end the watch
                 self.emit("error", "orchestrator", f"{type(exc).__name__}: {exc}")
-            self._stop.wait(self.config.poll_minutes * 60)
+            if self._typed.empty():
+                self._wake.wait(self.config.poll_minutes * 60)
+
+    def submit(self, text: str):
+        """Adds a task someone typed. It runs next."""
+        self._typed.put(Issue(None, text.strip().splitlines()[0][:120], text))
+        self._wake.set()
+
+    def _run_typed(self):
+        while not self._typed.empty() and not self._stop.is_set():
+            self.run(self._typed.get())
+
+    def skip(self):
+        """Drops the current task at the next step."""
+        if self.active:
+            self._cancel = "Skipped by a person"
 
     def stop(self):
+        self._cancel = "Stopped before it finished"
         self._stop.set()
+        self._wake.set()
 
     def close(self):
         self.stop()
@@ -80,7 +105,9 @@ class Session:
     # Doing it
 
     def run(self, issue: Issue) -> TaskMemory:
-        task = self.active = TaskMemory(issue)
+        self._cancel, task = "", TaskMemory(issue)
+        self.active = task
+        self.emit("task", str(issue.number or ""), issue.title)
         if issue.number is not None:
             self.seen.add(issue.number)
         space = None
@@ -95,7 +122,7 @@ class Session:
             team = Team(self.config, self.model, task, space, repo_map, self._index(repo_map), self.github,
                         base, self.emit, self._history(),
                         lambda t: self.lessons.similar(f"{t.issue.title}\n{t.issue.body}"[:2000], t.task_type),
-                        self.endpoints)
+                        self.endpoints, lambda: self._cancel)
             self._drive(team.build(InMemorySaver()), task)
             if task.state != PR_OPENED:
                 raise TaskStopped(f"The agents finished without opening a pull request ({task.state})")
@@ -112,7 +139,9 @@ class Session:
             if space:
                 space.close()
             self.emit("state", "orchestrator", f"{task.state} {task.reason or task.pr_url}".strip())
-            self.episodes.record(task)
+            # Quitting isn't a failure, so a task cut short that way is picked up again next time.
+            if not (self._stop.is_set() and task.state == SKIPPED):
+                self.episodes.record(task)
             task.clear()
             self.active = None
         return task
@@ -153,6 +182,8 @@ class Session:
                 for key, request in waiting.items():
                     self.emit("approval", "orchestrator", request["title"])
                     answers[key] = self.approve(request)
+                    if self._cancel:
+                        raise TaskStopped(self._cancel, SKIPPED)
                     self.emit("approval", "person", answers[key].get("decision", "reject"))
                 todo = Command(resume=answers)
 

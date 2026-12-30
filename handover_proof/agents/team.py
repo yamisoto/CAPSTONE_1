@@ -34,11 +34,13 @@ class TaskStopped(Exception):
 class Budget(AgentMiddleware):
     """One limit on model calls, shared by every agent on the task."""
 
-    def __init__(self, limit: int):
+    def __init__(self, limit: int, cancelled: Callable[[], str]):
         super().__init__()
-        self.limit, self.used = limit, 0
+        self.limit, self.used, self.cancelled = limit, 0, cancelled
 
     def wrap_model_call(self, request, handler):
+        if why := self.cancelled():
+            raise TaskStopped(why, SKIPPED)
         self.used += 1
         if self.used > self.limit:
             raise TaskStopped(f"Used all {self.limit} model calls without finishing")
@@ -111,13 +113,14 @@ def slug(title: str) -> str:
 class Team:
     def __init__(self, config: AgentConfig, model, task: TaskMemory, space: Workspace, repo_map: RepoMap,
                  index: Callable[[], CodeIndex], github: GitHub, base: str,
-                 emit: Callable[[str, str, str], None], history: str = "", lessons=None, endpoints=None):
+                 emit: Callable[[str, str, str], None], history: str = "", lessons=None, endpoints=None,
+                 cancelled: Callable[[], str] = lambda: ""):
         self.config, self.model, self.task, self.space = config, model, task, space
         self.repo_map, self.index, self.github, self.base = repo_map, index, github, base
         self.emit, self.history, self.endpoints = emit, history, endpoints
         self.find_lessons = lessons or (lambda task: [])
         self.protected = {config.handover.manifest} if config.handover else set()
-        self.budget = Budget(config.max_model_calls)
+        self.budget = Budget(config.max_model_calls, cancelled)
 
     # Order of work
 
