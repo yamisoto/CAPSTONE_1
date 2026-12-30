@@ -1,7 +1,7 @@
 """Ownership map only. No Docker needed."""
 import pytest
 from conftest import google_sign_in
-from scenarios import MANIFEST, alert_flow, edit, lead_intake, scheduled, with_google_sign_in
+from scenarios import MANIFEST, alert_flow, edit, lead_intake, node, scheduled, with_google_sign_in
 
 from handover_proof.check import FAIL, INCOMPLETE, check
 from handover_proof.model import BUILDER, CLIENT, DECLARED, MISSING, UNKNOWN, Manifest
@@ -143,3 +143,40 @@ def test_slack_sign_in(mapped, logins):
     login = {"name": "Slack", "type": "slackOAuth2Api",
              "data": {"oauthTokenData": {"access_token": "builder-slack-token"}}}
     assert owners(mapped(flow, {**logins["client"], "slack1": login}), "login")["Slack"] == BUILDER
+
+
+# Cases below came from running public workflows that we didn't write.
+
+def test_links_on_a_sticky_note_are_not_dependencies(mapped):
+    flow = lead_intake()
+    flow["nodes"].append(node("Note", "stickyNote", 1, {
+        "content": "Made by https://buildco.example, needs $env.TOKEN"}))
+    assert {d.owner for d in mapped(flow).dependencies} == {CLIENT}
+
+
+def test_key_on_a_sticky_note_is_flagged(mapped):
+    flow = lead_intake()
+    flow["nodes"].append(node("Note", "stickyNote", 1, {"content": "use sk-" + "a" * 24}))
+    assert list(owners(mapped(flow), "secret").values()) == [UNKNOWN]
+
+
+def test_old_export_with_only_a_login_name(mapped):
+    flow = lead_intake()
+    flow["nodes"][3]["credentials"] = {"slackApi": "Old Slack"}
+    assert owners(mapped(flow), "login")["Old Slack"] == MISSING
+
+
+def test_step_with_its_login_removed(mapped):
+    flow = lead_intake()
+    del flow["nodes"][3]["credentials"]
+    assert owners(mapped(flow), "login")["none set on Tell sales"] == MISSING
+
+
+def test_http_step_that_signs_in_without_a_login(mapped):
+    flow = edit(lead_intake(), "Save to CRM", authentication="genericCredentialType")
+    assert owners(mapped(flow), "login")["none set on Save to CRM"] == MISSING
+
+
+def test_sheet_never_picked(mapped):
+    flow = edit(lead_intake(), "Read owners", documentId={"__rl": True, "mode": "list", "value": ""})
+    assert list(owners(mapped(flow), "sheet").values()) == [MISSING]

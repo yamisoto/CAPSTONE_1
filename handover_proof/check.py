@@ -32,10 +32,26 @@ def _unmet(expected: list[dict], seen: list[dict]) -> list[str]:
     return missing
 
 
+def _unmet_response(want: dict, got: dict | None) -> list[str]:
+    if not want:
+        return []
+    if got is None:
+        return ["an answer to the webhook caller"]
+    missing = []
+    if "status" in want and got["status"] != want["status"]:
+        missing.append(f"webhook answer with status {want['status']}, got {got['status']}")
+    if want.get("body_contains", "") not in got["body"]:
+        missing.append(f"webhook answer containing {want['body_contains']}")
+    return missing
+
+
 def check(workflows: list[dict], secrets: dict[str, dict], manifest: Manifest,
           endpoints: Endpoints | None = None, builder_secrets: dict[str, dict] | None = None,
           dry: bool = False) -> Report:
     """workflows[0] is the one being handed over. The rest come with it."""
+    # Exports and shared templates often leave the id out, and n8n needs one.
+    workflows = [w if w.get("id") else {**w, "id": f"handover{i:08d}"} for i, w in enumerate(workflows)]
+    expected = bool(manifest.expect_requests or manifest.expect_response)
     deps = OwnershipMap(workflows, secrets, manifest, Prober(manifest, endpoints)).build()
 
     def reachable(owners):
@@ -50,7 +66,8 @@ def check(workflows: list[dict], secrets: dict[str, dict], manifest: Manifest,
                  for ref, c in creds.items()]
         result = sandbox.run(workflows, items, hosts, denied, manifest.sample_input,
                              manifest.mock_responses, env=manifest.env)
-        result.unmet = _unmet(manifest.expect_requests, result.requests)
+        result.unmet = (_unmet(manifest.expect_requests, result.requests)
+                        + _unmet_response(manifest.expect_response, result.response))
         return result
 
     client_run, builder_run = RunResult("not_run"), None
@@ -67,13 +84,13 @@ def check(workflows: list[dict], secrets: dict[str, dict], manifest: Manifest,
     owners = {d.owner for d in deps}
     if owners & {BUILDER, MISSING} or client_run.status == "error" or client_run.unmet:
         verdict = FAIL
-    elif UNKNOWN in owners or not client_run.ok or not manifest.expect_requests:
+    elif UNKNOWN in owners or not client_run.ok or not expected:
         verdict = INCOMPLETE
     else:
         verdict = PASS
 
     not_tested = ["Outside services were mocked, so real delivery was not tested"]
-    if not manifest.expect_requests:
+    if not expected:
         not_tested.append("No expected result was given, so we can't say the run did its job")
     if any(n["type"].endswith(".scheduleTrigger") for n in workflows[0]["nodes"]):
         not_tested.append("The workflow was started by hand, so its schedule was not tested")
@@ -81,4 +98,7 @@ def check(workflows: list[dict], secrets: dict[str, dict], manifest: Manifest,
         not_tested.append("The error workflow was checked for ownership but not triggered")
     else:
         not_tested.append("There is no error workflow, so nobody is alerted when a run fails")
+    if any(d.kind == "env" and d.owner == DECLARED for d in deps):
+        not_tested.append("The workflow reads settings, and n8n 2 blocks that by default. "
+                          "The client's n8n needs N8N_BLOCK_ENV_ACCESS_IN_NODE=false")
     return Report(verdict, deps, client_run, builder_run, not_tested)

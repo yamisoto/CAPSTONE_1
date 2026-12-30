@@ -102,7 +102,9 @@ def run(workflows: list[dict], credentials: list[dict], hosts: list[str], denied
             _docker("run", "-d", "--name", mock, "--network", net, *aliases, *harden,
                     "--sysctl", "net.ipv4.ip_unprivileged_port_start=0", "--memory", "256m",
                     "-v", f"{folder}:/mock:ro", "--entrypoint", "node", IMAGE, "/mock/mock.js")
-            settings = [x for k, v in {**(env or {}), **N8N_ENV}.items() for x in ("-e", f"{k}={v}")]
+            # n8n 2 hides settings from workflows unless told otherwise.
+            shown = {**env, "N8N_BLOCK_ENV_ACCESS_IN_NODE": "false"} if env else {}
+            settings = [x for k, v in {**shown, **N8N_ENV}.items() for x in ("-e", f"{k}={v}")]
             _docker("run", "-d", "--name", n8n, "--network", net, *harden, "--memory", "2g",
                     *settings, "-v", f"{folder}/cert.pem:/mock/cert.pem:ro",
                     "-v", f"{folder}/result.js:/mock/result.js:ro",
@@ -123,6 +125,7 @@ def _execute(n8n, mock, main, trigger, workflows, credentials, sample_input) -> 
         _docker("exec", "-i", n8n, "sh", "-c",
                 "umask 077; cat > /tmp/c.json; n8n import:credentials --input=/tmp/c.json; "
                 "code=$?; rm -f /tmp/c.json; exit $code", stdin=json.dumps(credentials))
+    response = None
     if trigger["type"] == P + "webhook":
         refused = ""
         for workflow in reversed(clean):  # linked workflows first, the main one last
@@ -132,10 +135,10 @@ def _execute(n8n, mock, main, trigger, workflows, credentials, sample_input) -> 
         if refused:
             supplied = {c["id"] for c in credentials}
             node = next((n["name"] for n in main["nodes"] for c in n.get("credentials", {}).values()
-                         if c.get("id") not in supplied), "")
+                         if not isinstance(c, dict) or c.get("id") not in supplied), "")
             return RunResult("error", node, f"n8n refused to turn it on. {refused}")
         _docker("exec", "-d", n8n, "n8n", "start")
-        _post_webhook(n8n, mock, trigger, sample_input or {})
+        response = _post_webhook(n8n, mock, trigger, sample_input or {})
     else:
         _docker("exec", n8n, "n8n", "execute", f"--id={main['id']}", check=False, timeout=180)
 
@@ -147,12 +150,12 @@ def _execute(n8n, mock, main, trigger, workflows, credentials, sample_input) -> 
             log = _docker("exec", mock, "node", "-e",
                           "fetch('http://mock/__log').then(r=>r.text()).then(console.log)")
             return RunResult("success" if result["status"] == "success" else "error",
-                             result["node"], result["error"], json.loads(log))
+                             result["node"], result["error"], json.loads(log), response)
         time.sleep(1)
     raise SandboxError("The workflow never finished. It may not have started.")
 
 
-def _post_webhook(n8n, mock, trigger, payload):
+def _post_webhook(n8n, mock, trigger, payload) -> dict:
     params = trigger["parameters"]
     method = params.get("httpMethod", "GET")
     url = f"http://{n8n}:5678/webhook/{params['path']}"
@@ -164,10 +167,13 @@ const [url, method, body] = process.argv.slice(1);
       const r = await fetch(url, method === 'GET' ? {} :
         { method, body, headers: { 'content-type': 'application/json' } });
       const text = await r.text();
-      if (r.status !== 404 && r.status !== 503 && !text.includes('starting up')) return;
+      if (r.status !== 404 && r.status !== 503 && !text.includes('starting up')) {
+        console.log(JSON.stringify({ status: r.status, body: text.slice(0, 20000) })); return;
+      }
     } catch {}
     await new Promise(r => setTimeout(r, 1000));
   }
   console.error('n8n did not accept the webhook'); process.exit(1);
 })()"""
-    _docker("exec", mock, "node", "-e", script, url, method, json.dumps(payload), timeout=150)
+    out = _docker("exec", mock, "node", "-e", script, url, method, json.dumps(payload), timeout=150)
+    return json.loads(out)

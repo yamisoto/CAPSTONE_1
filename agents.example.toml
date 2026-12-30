@@ -1,0 +1,14 @@
+# Copy to agents.toml. No keys go in here: ANTHROPIC_API_KEY and GITHUB_TOKEN come from your environment.
+repo_path = "."
+github_repo = "you/your-automations"
+model = "anthropic:claude-opus-5-6"   # any provider:model that LangChain supports
+issue_label = "ai-assignable"
+poll_minutes = 5
+max_complexity = 7
+
+# Leave this out if the repo has no n8n workflow to hand over.
+[handover]
+workflow = "workflow.json"
+manifest = "manifest.json"
+# secrets = "~/client-logins.json"    # outside the repo. Needed for full_run.
+# full_run = true                     # also run the workflow in n8n, not only the ownership map

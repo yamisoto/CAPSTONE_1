@@ -5,13 +5,20 @@ description = "Checks that an n8n workflow runs on client-owned access only"
 requires-python = ">=3.11"
 dependencies = ["cryptography>=42"]
 [project.optional-dependencies]
+agents = [
+    "deepagents>=0.7.58,<0.8", "langchain-anthropic>=1.9", "langgraph-checkpoint-sqlite>=3",
+    "chromadb>=1.5", "httpx>=0.28", "textual>=8.2",
+    "tokenizers<1",   # chromadb 1.5.9 calls a method that tokenizers 1.0 removed
+]
 dev = ["pytest>=8", "pytest-xdist>=3"]
 [project.scripts]
 handover-proof = "handover_proof.cli:main"
+handover-agents = "handover_proof.agents.cli:main"
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 [tool.setuptools]
-packages = ["handover_proof"]
+packages = ["handover_proof", "handover_proof.agents"]
 [tool.setuptools.package-data]
 handover_proof = ["sandbox_files/*.js"]
+"handover_proof.agents" = ["Dockerfile"]

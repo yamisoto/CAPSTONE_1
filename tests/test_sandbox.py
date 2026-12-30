@@ -3,7 +3,7 @@ import shutil
 
 import pytest
 from conftest import google_sign_in
-from scenarios import MANIFEST, edit, lead_intake, scheduled, with_google_sign_in
+from scenarios import MANIFEST, chain, edit, lead_intake, node, scheduled, with_google_sign_in
 
 from handover_proof.check import FAIL, PASS, check
 from handover_proof.model import Manifest
@@ -65,3 +65,28 @@ def test_google_sign_in_runs_and_passes(proof, logins):
     client = {**logins["client"], "goog1": google_sign_in("client")}
     report = proof(with_google_sign_in(lead_intake()), client, client_google_project_numbers=["111"])
     assert report.verdict == PASS, report
+
+
+def answering(value):
+    """Webhook version 2 puts the caller's fields under body. Reading them from the top level is a common slip."""
+    flow = lead_intake()
+    flow["nodes"] = [flow["nodes"][0], node("Answer", "respondToWebhook", 1.1, {
+        "respondWith": "text", "responseBody": value, "options": {}})]
+    flow["nodes"][0]["parameters"]["responseMode"] = "responseNode"
+    flow["connections"] = chain("Lead form", "Answer")
+    flow.pop("id")          # shared exports often have none
+    return flow
+
+
+@pytest.mark.parametrize("value,verdict", [("=Hello {{ $json.body.name }}", PASS), ("=Hello {{ $json.name }}", FAIL)])
+def test_webhook_answer_is_checked(proof, value, verdict):
+    report = proof(answering(value), expect_requests=[], expect_response={"status": 200, "body_contains": "Hello Dana"})
+    assert report.client_run.status == "success" and report.verdict == verdict, report.client_run
+
+
+def test_setting_that_was_handed_over_works(proof):
+    flow = edit(lead_intake(), "Save to CRM", jsonBody="={{ JSON.stringify({ name: 'Dana', key: $env.CRM_KEY }) }}")
+    report = proof(flow, env={"CRM_KEY": "client-key"}, expect_requests=[
+        {"host": "crm.acme.example", "body_contains": "client-key"}])
+    assert report.verdict == PASS, report.client_run
+    assert any("N8N_BLOCK_ENV_ACCESS_IN_NODE" in line for line in report.not_tested)

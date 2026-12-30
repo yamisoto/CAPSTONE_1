@@ -10,7 +10,10 @@ P = "n8n-nodes-base."
 SUPPORTED = {P + n for n in (
     "webhook", "respondToWebhook", "manualTrigger", "scheduleTrigger", "errorTrigger",
     "executeWorkflowTrigger", "executeWorkflow", "httpRequest", "slack", "googleSheets",
-    "set", "if", "switch", "merge", "filter", "code", "noOp", "stickyNote", "splitInBatches",
+    "set", "if", "switch", "merge", "filter", "code", "noOp", "splitInBatches",
+    # These only reshape data inside n8n, so there is nothing to own.
+    "splitOut", "aggregate", "limit", "sort", "summarize", "removeDuplicates", "renameKeys",
+    "dateTime", "markdown", "html", "itemLists",
 )}
 SERVICE_HOSTS = {P + "slack": ["slack.com"],
                  P + "googleSheets": ["sheets.googleapis.com", "oauth2.googleapis.com",
@@ -81,11 +84,18 @@ class OwnershipMap:
 
     def _node(self, node: dict, where: str):
         params = node.get("parameters", {})
+        if node["type"] == P + "stickyNote":
+            # A note can't break anything, but a key written on one still leaks.
+            self._secret(str(params.get("content", "")), where)
+            return
         if node["type"] not in SUPPORTED:
             self._add("node", node["type"], UNKNOWN, "Node type not supported yet", where)
 
         logins = [self._login(cred_type, cred, where)
                   for cred_type, cred in node.get("credentials", {}).items()]
+        if not logins and self._needs_login(node["type"], params):
+            self._add("login", f"none set on {node['name']}", MISSING,
+                      "The step signs in to something, but no login is attached", where)
         if node["type"] == P + "googleSheets" and params.get("documentId"):
             self._resource("sheet", _locator(params["documentId"]), logins, self.prober.sheet, where)
         if node["type"] == P + "slack" and params.get("channelId"):
@@ -100,8 +110,17 @@ class OwnershipMap:
         for text in _strings(params):
             self._text(text, where)
 
-    def _login(self, cred_type: str, cred: dict, where: str) -> Dependency:
-        ref, name = cred.get("id") or cred["name"], cred["name"]
+    @staticmethod
+    def _needs_login(kind: str, params: dict) -> bool:
+        if kind == P + "httpRequest":
+            return params.get("authentication", "none") != "none"
+        return kind in SERVICE_HOSTS
+
+    def _login(self, cred_type: str, cred: dict | str, where: str) -> Dependency:
+        if isinstance(cred, str):  # exports from old n8n versions hold only the name
+            cred = {"name": cred}
+        name = cred.get("name") or cred_type
+        ref = cred.get("id") or name
         if ("login", ref) in self._found:
             return self._add("login", name, "", "", where, ref)
         if ref not in self.secrets:
@@ -119,6 +138,9 @@ class OwnershipMap:
         return self._add("login", name, owner, evidence, where, ref)
 
     def _resource(self, kind, ref, logins, probe, where):
+        if not ref:
+            self._add(kind, f"none picked in {where}", MISSING, "Nothing is selected in this step", where)
+            return
         if ref.startswith("="):
             self._add(kind, ref, UNKNOWN, "Chosen while running, so it can't be checked", where)
             return
@@ -144,15 +166,22 @@ class OwnershipMap:
                 owner, why = UNKNOWN, "Not on the client's domain or the approved list"
             self._add("host", host, owner, why, where)
         for match in EMAIL.finditer(text):
-            address, domain = match.group(0).lower(), match.group(1).lower()
-            if address in m.builder_emails or is_under(domain, m.builder_domains):
+            address = match.group(0).lower()
+            owner = m.owner_of(address)
+            if owner == BUILDER:
                 self._add("email", address, BUILDER, "The builder's address", where)
+            elif owner == UNKNOWN:
+                self._add("email", address, UNKNOWN,
+                          "On neither the client's nor the builder's list", where)
         for source, key in ENV.findall(text):
             if key in m.env:
                 self._add("env", f"${source}.{key}", DECLARED, "Listed in the handover", where)
             else:
                 self._add("env", f"${source}.{key}", MISSING,
                           "Set on the builder's n8n and not handed over", where)
+        self._secret(text, where)
+
+    def _secret(self, text: str, where: str):
         if SECRET.search(text):
             self._add("secret", f"key pasted into {where}", UNKNOWN,
                       "A key is written into the workflow, so its owner can't be checked", where)
