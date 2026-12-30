@@ -1,0 +1,60 @@
+"""Real n8n in Docker."""
+import shutil
+
+import pytest
+from scenarios import MANIFEST, edit, lead_intake, scheduled
+
+from handover_proof.check import FAIL, PASS, check
+from handover_proof.model import Manifest
+
+pytestmark = pytest.mark.skipif(not shutil.which("docker"), reason="needs Docker")
+
+
+@pytest.fixture
+def proof(endpoints, logins):
+    def go(flow, client=None, baseline=False, **changes):
+        return check([flow], logins["client"] if client is None else client,
+                     Manifest.from_dict({**MANIFEST, **changes}), endpoints,
+                     builder_secrets=logins["builder"] if baseline else None)
+    return go
+
+
+def test_clean_webhook_workflow_passes(proof):
+    report = proof(lead_intake())
+    assert report.client_run.ok, report.client_run
+    assert report.verdict == PASS
+
+
+def test_clean_scheduled_workflow_passes(proof):
+    report = proof(scheduled(), expect_requests=[{"host": "crm.acme.example", "path": "/sync"}])
+    assert report.verdict == PASS, report
+
+
+def test_builder_slack_login_works_for_builder_then_fails_for_client(proof, logins):
+    handed_over = {"goog1": logins["client"]["goog1"], "slack1": logins["builder"]["slack1"]}
+    report = proof(lead_intake(), handed_over, baseline=True)
+    assert report.builder_run.ok, report.builder_run
+    assert report.client_run.status == "error"
+    assert report.client_run.failed_node == "Tell sales"
+    assert report.verdict == FAIL
+
+
+def test_builder_sheet_fails_for_client(proof):
+    flow = edit(lead_intake(), "Read owners",
+                documentId={"__rl": True, "mode": "id", "value": "sheet-builder"})
+    report = proof(flow)
+    assert (report.client_run.status, report.client_run.failed_node) == ("error", "Read owners")
+
+
+def test_builder_server_is_gone(proof):
+    flow = edit(lead_intake(), "Save to CRM", url="https://relay.buildco.example/leads")
+    report = proof(flow)
+    assert (report.client_run.status, report.client_run.failed_node) == ("error", "Save to CRM")
+
+
+def test_green_run_that_did_nothing_fails(proof):
+    flow = lead_intake()
+    flow["connections"].pop("Read owners")
+    report = proof(flow)
+    assert report.client_run.status == "success"
+    assert report.client_run.unmet and report.verdict == FAIL

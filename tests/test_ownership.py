@@ -1,0 +1,107 @@
+"""Ownership map only. No Docker needed."""
+import pytest
+from scenarios import MANIFEST, alert_flow, edit, lead_intake, scheduled
+
+from handover_proof.check import FAIL, INCOMPLETE, check
+from handover_proof.model import BUILDER, CLIENT, DECLARED, MISSING, UNKNOWN, Manifest
+from handover_proof.report import render
+
+
+def owners(report, kind):
+    return {d.name: d.owner for d in report.dependencies if d.kind == kind}
+
+
+@pytest.fixture
+def mapped(endpoints, logins):
+    def go(flows, secrets=None, **changes):
+        flows = flows if isinstance(flows, list) else [flows]
+        return check(flows, logins["client"] if secrets is None else secrets,
+                     Manifest.from_dict({**MANIFEST, **changes}), endpoints, dry=True)
+    return go
+
+
+def test_clean_workflow_is_all_client(mapped):
+    assert {d.owner for d in mapped(lead_intake()).dependencies} == {CLIENT}
+
+
+def test_map_alone_never_passes(mapped):
+    assert mapped(lead_intake()).verdict == INCOMPLETE
+
+
+def test_builder_logins(mapped, logins):
+    report = mapped(lead_intake(), logins["builder"])
+    assert owners(report, "login") == {"Slack": BUILDER, "Google": BUILDER}
+    assert report.verdict == FAIL
+
+
+def test_login_not_supplied(mapped):
+    assert owners(mapped(lead_intake(), {}), "login") == {"Slack": MISSING, "Google": MISSING}
+
+
+def test_revoked_login(mapped, logins):
+    dead = {**logins["client"], "slack1": {"name": "Slack", "type": "slackApi",
+                                           "data": {"accessToken": "revoked"}}}
+    assert owners(mapped(lead_intake(), dead), "login")["Slack"] == MISSING
+
+
+def test_sheet_and_channel_out_of_reach(mapped):
+    flow = edit(lead_intake(), "Read owners", documentId={"__rl": True, "mode": "url",
+                "value": "https://docs.google.com/spreadsheets/d/sheet-builder/edit"})
+    flow = edit(flow, "Tell sales", channelId={"__rl": True, "mode": "id", "value": "C0BUILD"})
+    report = mapped(flow)
+    assert owners(report, "sheet") == {"sheet-builder": BUILDER}
+    assert owners(report, "slack_channel") == {"C0BUILD": BUILDER}
+
+
+@pytest.mark.parametrize("url,owner", [
+    ("https://hooks.buildco.example/x", BUILDER), ("https://evilacme.example/x", UNKNOWN),
+    ("https://api.stripe.example/x", UNKNOWN), ("={{ $json.url }}", UNKNOWN),
+    ("=https://{{ $json.h }}.acme.example/x", UNKNOWN)])
+def test_web_addresses(mapped, url, owner):
+    report = mapped(edit(scheduled(), "Ping CRM", url=url))
+    assert list(owners(report, "host").values()) == [owner]
+
+
+def test_approved_outside_service(mapped):
+    report = mapped(edit(scheduled(), "Ping CRM", url="https://api.stripe.example/x"),
+                    third_party_hosts=["api.stripe.example"])
+    assert owners(report, "host") == {"api.stripe.example": DECLARED}
+
+
+def test_alert_goes_to_builder(mapped):
+    main = lead_intake()
+    main["settings"]["errorWorkflow"] = "alerts0000000001"
+    report = mapped([main, alert_flow(text="Ping sam@buildco.example")])
+    assert owners(report, "email") == {"sam@buildco.example": BUILDER}
+
+
+def test_error_workflow_left_behind(mapped):
+    main = lead_intake()
+    main["settings"]["errorWorkflow"] = "alerts0000000001"
+    assert owners(mapped(main), "workflow") == {"alerts0000000001": MISSING}
+
+
+def test_settings_and_pasted_keys(mapped):
+    flow = edit(scheduled(), "Ping CRM", url="=https://crm.acme.example/{{ $env.CRM_PATH }}",
+                headerParameters={"parameters": [
+                    {"name": "Authorization", "value": "Bearer abcdef0123456789abcdef"}]})
+    report = mapped(flow)
+    assert owners(report, "env") == {"$env.CRM_PATH": MISSING}
+    assert len(owners(report, "secret")) == 1
+    assert "abcdef0123456789" not in render(report, "x")
+
+
+def test_unsupported_node_is_unknown(mapped):
+    flow = scheduled()
+    flow["nodes"][1]["type"] = "n8n-nodes-base.airtable"
+    assert owners(mapped(flow), "node") == {"n8n-nodes-base.airtable": UNKNOWN}
+
+
+def test_report_never_leaks_logins(mapped, logins):
+    text = render(mapped(lead_intake(), logins["builder"]), "Lead intake")
+    assert "slack-token" not in text and "PRIVATE KEY" not in text
+
+
+def test_manifest_typos_are_rejected():
+    with pytest.raises(ValueError):
+        Manifest.from_dict({"client_domain": ["acme.example"]})

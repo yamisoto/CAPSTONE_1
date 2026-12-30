@@ -1,0 +1,17 @@
+[project]
+name = "handover-proof"
+version = "0.1.0"
+description = "Checks that an n8n workflow runs on client-owned access only"
+requires-python = ">=3.11"
+dependencies = ["cryptography>=42"]
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-xdist>=3"]
+[project.scripts]
+handover-proof = "handover_proof.cli:main"
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+[tool.setuptools]
+packages = ["handover_proof"]
+[tool.setuptools.package-data]
+handover_proof = ["sandbox_files/*.js"]
