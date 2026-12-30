@@ -17,7 +17,8 @@ INSTALLS = re.compile(
     r"\b(?:pip[\d.]*|uv\s+pip|pipx|conda|poetry|npm|yarn|pnpm|apt(?:-get)?|gem|cargo)\s+"
     r"(?:\S+\s+)*?(?:install|add|i|ci)\b")
 DOWNLOADS = re.compile(r"(?<![\w.-])(?:curl|wget)(?![\w-])")
-WEB_ADDRESS = re.compile(r"\bhttps?://\w[\w.-]*(?::\d+)?(?:/[^\s=:,;|&<>()]*)?")
+# Also a search for one, such as https?://[^"\s]+
+WEB_ADDRESS = re.compile(r"https?\??://(?!/)[^\s=:,;|&<>()]*")
 RM = re.compile(r"(?<![\w-])rm\s+((?:-{1,2}[\w-]+\s+)+)")
 SENSITIVE = {"execute", "write_file", "edit_file", "delete", "delete_file"}
 
