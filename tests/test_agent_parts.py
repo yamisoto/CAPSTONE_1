@@ -26,14 +26,17 @@ class Embed(EmbeddingFunction):
     "curl https://x.example", "echo hi | wget -i -", "pip install requests", "python -m pip install -q x",
     "pip3 install x", "uv pip install x", "npm install", "cat /etc/passwd", "ls ../../etc", "cat ~/.ssh/id",
     "cat $HOME/x", "echo x > /root/y", "echo A=1 > .env", "cat certs/server.pem", "python x.py --out=/etc/z",
-    "echo 'unclosed"])
+    "echo 'unclosed", "cat https:///etc/passwd", "cat http://x.example/../../etc/passwd",
+    "x=https://a.example;cat /etc/passwd", "python x.py https://a.example,/etc/passwd", "cat //etc/passwd"])
 def test_dangerous_commands_are_blocked(command):
     assert command_problem(command)
 
 
 @pytest.mark.parametrize("command", [
     "python -m pytest -q", "ls /sandbox/src", "rm old.txt", "grep -rn 'def ' .", "python leads.py > /dev/null",
-    "cat /working/repo_map.md", "sed -n 1,20p src/a.py", "python -c 'print(1/2)'", "cd /sandbox && ls"])
+    "cat /working/repo_map.md", "sed -n 1,20p src/a.py", "python -c 'print(1/2)'", "cd /sandbox && ls",
+    "grep -c https://relay.buildco.example/enrich workflow.json",
+    "python - <<'E'\nassert 'https://relay.buildco.example/enrich' not in open('workflow.json').read()\nE"])
 def test_normal_commands_run(command):
     assert command_problem(command) == ""
 

@@ -121,6 +121,18 @@ What the model can't get around, because code decides it:
 +    return parts[0] if parts else ""
 ```
 
+**A handover repair.** The same evening they took a made-up lead workflow that failed the check, because it used the builder's server and gave out the builder's email. They changed those two values to the client's and nothing else:
+
+```diff
+-        "url": "https://relay.buildco.example/enrich",
++        "url": "https://enrich.acme.example/enrich",
+...
+-  '. Problems? Email sam@buildco.example' }) }}"
++  '. Problems? Email ops@acme.example' }) }}"
+```
+
+The check then ran it in n8n and passed it. The pull request also warned that the first step hides its own failures.
+
 **Context.** Agents get a repo map of 4,000 tokens at most, cached and refreshed from `git diff`. They hand each other file paths, never file contents, and find files by keyword or by meaning (ChromaDB, running on your machine).
 
 **Skills.** Bug fix, new feature, dependency update, documentation and handover repair. The task type decides which one loads.
@@ -131,7 +143,7 @@ Choices that differ from the usual setup: GitHub is called directly over REST, b
 
 ## Limits
 
-- The agents have solved one small issue with a live model. They have not repaired a handover with one yet.
+- The agents have finished two small tasks with a live model: one bug fix and one handover repair, both on test projects we set up.
 - Verified login types: Slack (token or sign-in) and Google Sheets (service account or sign-in). Others come back as unknown.
 - The ownership questions have been tested against a stand-in for Slack and Google, not the real services yet.
 - Schedules, error workflows and real delivery are not exercised.

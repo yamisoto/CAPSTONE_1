@@ -53,6 +53,7 @@ def test_issue_to_pull_request_with_approvals(drive):
     async def steps(app, pilot, until):
         await until(lambda: app.request)
         assert "blocked command" in text(app, "approval") and "curl" in text(app, "approval")
+        assert text(app, "approval").index("If you reject") < text(app, "approval").index("The command:")
         assert "in progress" in text(app, "issues") and "IMPLEMENTING" in text(app, "task")
         assert "bug_fix_skill" in text(app, "task") and "Fix it" in text(app, "task")
         await pilot.press("r")
@@ -63,7 +64,7 @@ def test_issue_to_pull_request_with_approvals(drive):
         await pilot.press("x")
         await pilot.pause()
         assert isinstance(app.screen, Inspect) and "+++ b/leads.py" in app.screen.text
-        await pilot.press("escape", "a")
+        await pilot.press("a")     # answers from the full view too
         await until(lambda: app.now["state"] == "DONE")
         assert "#42 ✓ done" in text(app, "issues")
         log = "\n".join(line.text for line in app.query_one(RichLog).lines)

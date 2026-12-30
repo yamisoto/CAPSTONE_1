@@ -217,6 +217,8 @@ class Team:
                 raise TaskStopped(f"Still failing after {config.max_retries} retries.\n{task.tests}")
             if task.failures >= 2:
                 approved, note = ask("retry", f"The tests have failed {task.failures} times. Try again?",
+                                     "If you approve, the agents try another fix. If you reject, the task ends "
+                                     "without a pull request.",
                                      task.tests)
                 if not approved:
                     raise TaskStopped(f"A person stopped the retries. {note}".strip())
@@ -266,6 +268,8 @@ class Team:
             changes = ready()
             if len(changes) > 5:
                 approved, note = ask("large_commit", f"Commit {len(changes)} files?",
+                                     "That is more files than usual. If you approve, they go to a new branch on "
+                                     "GitHub. If you reject, the task ends.",
                                      "\n".join(changes) + f"\n\n{task.diff}")
                 if not approved:
                     raise TaskStopped(f"A person turned down the commit. {note}".strip())
@@ -288,6 +292,8 @@ class Team:
             base = self.github.default_branch
             if base in ("main", "master"):
                 approved, note = ask("open_pr", f"Open a pull request to {base}? ({len(task.changed)} files)",
+                                     "If you approve, the change goes up on GitHub for review. Nothing is merged. "
+                                     "If you reject, the task ends.",
                                      f"{approach}\n\n{task.tests}\n\n{task.diff}")
                 if not approved:
                     raise TaskStopped(f"A person turned down the pull request. {note}".strip())

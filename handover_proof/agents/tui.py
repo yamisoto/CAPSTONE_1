@@ -34,7 +34,8 @@ class NewTask(ModalScreen[str]):
 
 
 class Inspect(ModalScreen[None]):
-    BINDINGS = [Binding("escape,x,q", "dismiss", "Close")]
+    BINDINGS = [Binding("a", "answer('approve')", "Approve"), Binding("r", "answer('reject')", "Reject"),
+                Binding("escape,x,q", "dismiss", "Close")]
     CSS = "Inspect { align: center middle; } VerticalScroll { width: 90%; height: 90%; border: round yellow; }"
 
     def __init__(self, text: str):
@@ -44,6 +45,10 @@ class Inspect(ModalScreen[None]):
     def compose(self) -> ComposeResult:
         with VerticalScroll():
             yield Static(self.text, markup=False)
+
+    def action_answer(self, decision: str):
+        self.dismiss()
+        self.app.action_answer(decision)
 
 
 class CodePilot(App):
@@ -162,7 +167,8 @@ class CodePilot(App):
 
     def action_inspect(self):
         if self.request:
-            self.push_screen(Inspect(f"{self.request['title']}\n\n{self.request['detail']}"))
+            self.push_screen(Inspect(f"{self.request['title']}\n\n{self.request['detail']}\n\n"
+                                     "a approve   r reject   x close"))
 
     def action_skip(self):
         self.session.skip()
